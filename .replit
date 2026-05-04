@@ -32,3 +32,4 @@ externalPort = 80
 [userenv.shared]
 UPI_ID = "shubhang-is-nxt@fam"
 ADMIN_ID = "5260253836"
+ADMIN_BOT_TOKEN = "8581006813:AAFifuQEARGpEK4TJiDFbUhOQTaIkwntnXg"

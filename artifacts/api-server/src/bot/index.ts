@@ -6,6 +6,7 @@ import { Api } from "telegram";
 import { computeCheck } from "telegram/Password.js";
 import { logger } from "../lib/logger.js";
 import { getUser, updateUser, getSavedSessions, resetTransientStates, isPremiumActive } from "./session.js";
+import { adminBot } from "./admin.js";
 import {
   getOrCreateClient,
   getClient,
@@ -271,60 +272,6 @@ for (const [planKey, plan] of Object.entries(PLANS)) {
     }
   });
 }
-
-bot.action(/^pay_ok_\d+$/, async (ctx) => {
-  await ctx.answerCbQuery("✅ Payment approved!");
-  const targetUserId = parseInt(String(ctx.callbackQuery!.data).replace("pay_ok_", ""));
-  const user = getUser(targetUserId);
-  const plan = user.pendingPlan ? PLANS[user.pendingPlan] : null;
-
-  if (!plan) return;
-
-  const expiryMs = Date.now() + plan.days * 24 * 60 * 60 * 1000;
-  const expiryDate = new Date(expiryMs).toLocaleDateString("en-IN", {
-    day: "numeric", month: "long", year: "numeric",
-  });
-
-  updateUser(targetUserId, {
-    premiumExpiry: expiryMs,
-    pendingPlan: undefined,
-    pendingUtr: undefined,
-    authState: "authenticated",
-  });
-
-  await ctx.telegram.sendMessage(
-    targetUserId,
-    `✅ <b>Payment Verified!</b>\n\n🎉 Your <b>${plan.label}</b> Premium plan is now active!\n\n📅 Expires: <b>${expiryDate}</b>\n\nEnjoy unlimited campaigns and all premium features!`,
-    { parse_mode: "HTML" },
-  ).catch(() => {});
-
-  await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
-  await ctx.reply(`✅ Approved! Premium activated for user <code>${targetUserId}</code> (${plan.label}).`, { parse_mode: "HTML" });
-  logger.info({ targetUserId, plan: plan.label }, "Premium approved by admin");
-});
-
-bot.action(/^pay_no_\d+$/, async (ctx) => {
-  await ctx.answerCbQuery("❌ Payment rejected.");
-  const targetUserId = parseInt(String(ctx.callbackQuery!.data).replace("pay_no_", ""));
-  const user = getUser(targetUserId);
-  const utr = user.pendingUtr ?? "N/A";
-
-  updateUser(targetUserId, {
-    pendingPlan: undefined,
-    pendingUtr: undefined,
-    authState: "authenticated",
-  });
-
-  await ctx.telegram.sendMessage(
-    targetUserId,
-    `❌ <b>Payment Declined</b>\n\nWe could not verify your transaction (UTR: <code>${utr}</code>).\n\nPlease check the payment and try again, or contact support.`,
-    { parse_mode: "HTML" },
-  ).catch(() => {});
-
-  await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
-  await ctx.reply(`❌ Rejected UTR <code>${utr}</code> for user <code>${targetUserId}</code>.`, { parse_mode: "HTML" });
-  logger.info({ targetUserId, utr }, "Premium rejected by admin");
-});
 
 bot.action("start_campaign", async (ctx) => {
   await ctx.answerCbQuery();
@@ -669,7 +616,8 @@ bot.on(message("text"), async (ctx) => {
       if (ctx.from.last_name) userName += ` ${ctx.from.last_name}`;
       if (ctx.from.username) userName += ` (@${ctx.from.username})`;
 
-      await ctx.telegram.sendMessage(
+      const notifyTarget = adminBot ?? bot;
+      await notifyTarget.telegram.sendMessage(
         ADMIN_ID,
         `💳 <b>New Payment Request</b>\n\n` +
         `👤 <b>User:</b> ${userName}\n` +

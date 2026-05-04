@@ -1,6 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { launchBot } from "./bot/index";
+import { launchAdminBot } from "./bot/admin";
 
 const rawPort = process.env["PORT"];
 
@@ -28,4 +29,8 @@ app.listen(port, (err) => {
 launchBot().catch((err) => {
   logger.error({ err }, "Failed to launch bot");
   process.exit(1);
+});
+
+launchAdminBot().catch((err) => {
+  logger.error({ err }, "Failed to launch admin bot");
 });
