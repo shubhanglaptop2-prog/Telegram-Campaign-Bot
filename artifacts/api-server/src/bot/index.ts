@@ -213,11 +213,32 @@ bot.action("set_message", async (ctx) => {
 
 bot.action("premium", async (ctx) => {
   await ctx.answerCbQuery();
+  const premiumMenu = Markup.inlineKeyboard([
+    [Markup.button.callback("1 Day — ₹15", "plan_1day")],
+    [Markup.button.callback("3 Days — ₹45", "plan_3day")],
+    [Markup.button.callback("7 Days — ₹80", "plan_7day")],
+    [Markup.button.callback("1 Month — ₹150", "plan_1month")],
+  ]);
   await ctx.reply(
-    "⭐ <b>Premium Plan</b>\n\n• Unlimited campaigns per day\n• Unlimited recipients\n• Scheduling & auto-campaigns\n• Priority support\n\nContact @admin to upgrade.",
-    { parse_mode: "HTML" },
+    "⭐ <b>Premium Plans</b>\n\nUnlock unlimited campaigns, unlimited recipients, scheduling, and priority support.\n\nChoose a plan to get started:",
+    { ...premiumMenu, parse_mode: "HTML" },
   );
 });
+
+for (const [action, label, price] of [
+  ["plan_1day", "1 Day", "₹15"],
+  ["plan_3day", "3 Days", "₹45"],
+  ["plan_7day", "7 Days", "₹80"],
+  ["plan_1month", "1 Month", "₹150"],
+] as const) {
+  bot.action(action, async (ctx) => {
+    await ctx.answerCbQuery();
+    await ctx.reply(
+      `⭐ <b>Premium — ${label} (${price})</b>\n\nTo activate this plan, please contact our admin and share your <b>Account ID</b>.\n\n👉 @admin\n\nYour plan will be activated within minutes after payment confirmation.`,
+      { parse_mode: "HTML" },
+    );
+  });
+}
 
 bot.action("start_campaign", async (ctx) => {
   await ctx.answerCbQuery();
