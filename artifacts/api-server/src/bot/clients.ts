@@ -9,8 +9,10 @@ const clientMap = new Map<number, TelegramClient>();
 
 export function createClient(sessionString = ""): TelegramClient {
   return new TelegramClient(new StringSession(sessionString), API_ID, API_HASH, {
-    connectionRetries: 5,
+    connectionRetries: 10,
+    retryDelay: 2000,
     useWSS: false,
+    autoReconnect: true,
   });
 }
 
@@ -28,6 +30,20 @@ export async function getOrCreateClient(
   return client;
 }
 
+export async function ensureConnected(userId: number): Promise<TelegramClient | undefined> {
+  const client = clientMap.get(userId);
+  if (!client) return undefined;
+  try {
+    if (!client.connected) {
+      await client.connect();
+      logger.info({ userId }, "TelegramClient reconnected");
+    }
+  } catch (err) {
+    logger.warn({ err, userId }, "Reconnect failed");
+  }
+  return client;
+}
+
 export function getClient(userId: number): TelegramClient | undefined {
   return clientMap.get(userId);
 }
@@ -37,6 +53,7 @@ export function removeClient(userId: number): void {
   if (client) {
     client.disconnect().catch(() => {});
     clientMap.delete(userId);
+    logger.info({ userId }, "TelegramClient removed");
   }
 }
 

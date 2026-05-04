@@ -1,9 +1,8 @@
 import fs from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
+import { logger } from "../lib/logger.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_FILE = path.join(__dirname, "../../data/sessions.json");
+const DATA_FILE = path.join(process.cwd(), "data", "sessions.json");
 
 export type AuthState =
   | "idle"
@@ -24,13 +23,17 @@ export interface UserData {
 }
 
 let store: Record<string, UserData> = {};
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 function loadFromDisk(): void {
   try {
     if (fs.existsSync(DATA_FILE)) {
-      store = JSON.parse(fs.readFileSync(DATA_FILE, "utf-8"));
+      const raw = fs.readFileSync(DATA_FILE, "utf-8");
+      store = JSON.parse(raw);
+      logger.info({ count: Object.keys(store).length }, "Sessions loaded from disk");
     }
-  } catch {
+  } catch (err) {
+    logger.warn({ err }, "Could not load sessions, starting fresh");
     store = {};
   }
 }
@@ -39,8 +42,17 @@ function saveToDisk(): void {
   try {
     fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
     fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2));
-  } catch {
+  } catch (err) {
+    logger.warn({ err }, "Could not save sessions to disk");
   }
+}
+
+function scheduleSave(): void {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    saveToDisk();
+  }, 300);
 }
 
 loadFromDisk();
@@ -56,7 +68,7 @@ export function getUser(userId: number): UserData {
 export function updateUser(userId: number, patch: Partial<UserData>): void {
   const key = String(userId);
   store[key] = { ...getUser(userId), ...patch };
-  saveToDisk();
+  scheduleSave();
 }
 
 export function getSavedSessions(): Record<string, string> {
@@ -67,4 +79,21 @@ export function getSavedSessions(): Record<string, string> {
     }
   }
   return result;
+}
+
+export function resetTransientStates(): void {
+  let changed = 0;
+  for (const [key, val] of Object.entries(store)) {
+    if (val.authState === "awaiting_code" || val.authState === "awaiting_2fa") {
+      store[key] = { ...val, authState: "awaiting_phone", phoneCodeHash: undefined };
+      changed++;
+    } else if (val.authState === "awaiting_target" || val.authState === "awaiting_message") {
+      store[key] = { ...val, authState: val.sessionString ? "authenticated" : "idle" };
+      changed++;
+    }
+  }
+  if (changed > 0) {
+    saveToDisk();
+    logger.info({ changed }, "Reset transient auth states on startup");
+  }
 }
