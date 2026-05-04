@@ -491,8 +491,26 @@ bot.on(message("text"), async (ctx) => {
           );
         }
 
+        let pendingCount = 0;
+        try {
+          const importers = await client.invoke(
+            new Api.messages.GetChatInviteImporters({
+              peer: entity,
+              requested: true,
+              limit: 100,
+              offsetDate: 0,
+              offsetUser: new Api.InputUserEmpty(),
+            }),
+          );
+          pendingCount = (importers as any).count ?? importers.importers?.length ?? 0;
+        } catch {
+        }
+
         updateUser(userId, { authState: "authenticated", targetChannel: handle });
-        await showMainMenu(ctx, userId, `✅ <b>Target set to ${handle}!</b>`);
+        const pendingLine = pendingCount > 0
+          ? `\n👥 <b>Pending join requests:</b> <code>${pendingCount}</code>`
+          : `\n👥 <b>Pending join requests:</b> None found`;
+        await showMainMenu(ctx, userId, `✅ <b>Target set to ${handle}!</b>${pendingLine}`);
       } catch (err: any) {
         await ctx.telegram.deleteMessage(ctx.chat.id, verifyMsg.message_id).catch(() => {});
         logger.error({ err, userId }, "Set target error");
