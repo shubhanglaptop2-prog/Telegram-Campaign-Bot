@@ -291,14 +291,36 @@ bot.action("start_campaign", async (ctx) => {
     return ctx.reply("⚠️ A campaign is already running. Please wait for it to finish.");
   }
 
+  const hasPremium = isPremiumActive(userId);
+
+  if (!hasPremium && user.freeCampaignUsed) {
+    const premiumPrompt = Markup.inlineKeyboard([
+      [
+        Markup.button.callback("1 Day — ₹15",   "plan_1day"),
+        Markup.button.callback("3 Days — ₹45",  "plan_3day"),
+      ],
+      [
+        Markup.button.callback("7 Days — ₹80",  "plan_7day"),
+        Markup.button.callback("1 Month — ₹150","plan_1month"),
+      ],
+    ]);
+    return ctx.reply(
+      `⭐ <b>Free limit reached!</b>\n\nYou've already used your <b>1 free campaign</b> (100 members).\n\nUpgrade to Premium to run unlimited campaigns with no member cap. Choose a plan below:`,
+      { ...premiumPrompt, parse_mode: "HTML" },
+    );
+  }
+
   const client = await ensureConnected(userId);
   if (!client) {
     return ctx.reply("❌ Session expired. Please /start again.");
   }
 
   runningCampaigns.add(userId);
+  const freeLabel = !hasPremium
+    ? "\n\n🆓 <i>Free plan — capped at 100 members</i>"
+    : "";
   const progressMsg = await ctx.reply(
-    `🚀 <b>Campaign started</b> for ${user.targetChannel}\n\n📊 Progress: fetching requests…`,
+    `🚀 <b>Campaign started</b> for ${user.targetChannel}\n\n📊 Progress: fetching requests…${freeLabel}`,
     { parse_mode: "HTML" },
   );
   const chatId = ctx.chat!.id;
@@ -311,13 +333,17 @@ bot.action("start_campaign", async (ctx) => {
     let sent = 0;
     let failed = 0;
     let total = 0;
+    const FREE_CAP = 100;
 
     while (true) {
+      const batchLimit = hasPremium ? 100 : Math.min(100, FREE_CAP - total);
+      if (!hasPremium && total >= FREE_CAP) break;
+
       const result = await client.invoke(
         new Api.messages.GetChatInviteImporters({
           peer,
           requested: true,
-          limit: 100,
+          limit: batchLimit,
           offsetDate,
           offsetUser,
         }),
@@ -363,15 +389,24 @@ bot.action("start_campaign", async (ctx) => {
         await new Promise((r) => setTimeout(r, 1200));
       }
 
+      if (!hasPremium) break;
       if (result.importers.length < 100) break;
       const last = result.importers[result.importers.length - 1]!;
       offsetDate = last.date;
       offsetUser = new Api.InputUser({ userId: last.userId, accessHash: BigInt(0) });
     }
 
+    if (!hasPremium) {
+      updateUser(userId, { freeCampaignUsed: true });
+    }
+
+    const upgradeNote = !hasPremium
+      ? `\n\n🆓 <i>Free campaign used. Upgrade to ⭐ Premium for unlimited campaigns!</i>`
+      : "";
+
     await ctx.telegram.editMessageText(
       chatId, msgId, undefined,
-      `✅ <b>Campaign complete!</b>\n\n📨 Sent: <b>${sent}</b>\n❌ Failed: <b>${failed}</b>`,
+      `✅ <b>Campaign complete!</b>\n\n📨 Sent: <b>${sent}</b>\n❌ Failed: <b>${failed}</b>${upgradeNote}`,
       { parse_mode: "HTML" },
     ).catch(() => {});
 

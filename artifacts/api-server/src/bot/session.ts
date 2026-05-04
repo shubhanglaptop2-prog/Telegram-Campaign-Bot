@@ -24,6 +24,7 @@ export interface UserData {
   pendingPlan?: string;
   pendingUtr?: string;
   premiumExpiry?: number;
+  freeCampaignUsed?: boolean;
 }
 
 let store: Record<string, UserData> = {};
