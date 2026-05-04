@@ -11,7 +11,8 @@ export type AuthState =
   | "awaiting_2fa"
   | "authenticated"
   | "awaiting_target"
-  | "awaiting_message";
+  | "awaiting_message"
+  | "awaiting_utr";
 
 export interface UserData {
   authState: AuthState;
@@ -20,6 +21,9 @@ export interface UserData {
   sessionString?: string;
   targetChannel?: string;
   dmMessage?: string;
+  pendingPlan?: string;
+  pendingUtr?: string;
+  premiumExpiry?: number;
 }
 
 let store: Record<string, UserData> = {};
@@ -81,13 +85,22 @@ export function getSavedSessions(): Record<string, string> {
   return result;
 }
 
+export function isPremiumActive(userId: number): boolean {
+  const u = getUser(userId);
+  return !!u.premiumExpiry && u.premiumExpiry > Date.now();
+}
+
 export function resetTransientStates(): void {
   let changed = 0;
   for (const [key, val] of Object.entries(store)) {
     if (val.authState === "awaiting_code" || val.authState === "awaiting_2fa") {
       store[key] = { ...val, authState: "awaiting_phone", phoneCodeHash: undefined };
       changed++;
-    } else if (val.authState === "awaiting_target" || val.authState === "awaiting_message") {
+    } else if (
+      val.authState === "awaiting_target" ||
+      val.authState === "awaiting_message" ||
+      val.authState === "awaiting_utr"
+    ) {
       store[key] = { ...val, authState: val.sessionString ? "authenticated" : "idle" };
       changed++;
     }

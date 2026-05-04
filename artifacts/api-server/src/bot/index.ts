@@ -5,7 +5,7 @@ import { message } from "telegraf/filters";
 import { Api } from "telegram";
 import { computeCheck } from "telegram/Password.js";
 import { logger } from "../lib/logger.js";
-import { getUser, updateUser, getSavedSessions, resetTransientStates } from "./session.js";
+import { getUser, updateUser, getSavedSessions, resetTransientStates, isPremiumActive } from "./session.js";
 import {
   getOrCreateClient,
   getClient,
@@ -24,6 +24,19 @@ const runningCampaigns = new Set<number>();
 
 const WELCOME_IMAGE = path.join(process.cwd(), "assets", "welcome.jpg");
 let cachedWelcomeFileId: string | null = null;
+
+const QR_IMAGE = path.join(process.cwd(), "assets", "qr.jpg");
+let cachedQrFileId: string | null = null;
+
+const UPI_ID = process.env["UPI_ID"] ?? "shubhang-is-nxt@fam";
+const ADMIN_ID = parseInt(process.env["ADMIN_ID"] ?? "0");
+
+const PLANS: Record<string, { label: string; price: string; amount: number; days: number }> = {
+  plan_1day:   { label: "1 Day",   price: "₹15",  amount: 15,  days: 1  },
+  plan_3day:   { label: "3 Days",  price: "₹45",  amount: 45,  days: 3  },
+  plan_7day:   { label: "7 Days",  price: "₹80",  amount: 80,  days: 7  },
+  plan_1month: { label: "1 Month", price: "₹150", amount: 150, days: 30 },
+};
 
 const mainMenu = Markup.inlineKeyboard([
   [
@@ -225,20 +238,93 @@ bot.action("premium", async (ctx) => {
   );
 });
 
-for (const [action, label, price] of [
-  ["plan_1day", "1 Day", "₹15"],
-  ["plan_3day", "3 Days", "₹45"],
-  ["plan_7day", "7 Days", "₹80"],
-  ["plan_1month", "1 Month", "₹150"],
-] as const) {
-  bot.action(action, async (ctx) => {
+for (const [planKey, plan] of Object.entries(PLANS)) {
+  bot.action(planKey, async (ctx) => {
     await ctx.answerCbQuery();
-    await ctx.reply(
-      `⭐ <b>Premium — ${label} (${price})</b>\n\nTo activate this plan, please contact our admin and share your <b>Account ID</b>.\n\n👉 @admin\n\nYour plan will be activated within minutes after payment confirmation.`,
-      { parse_mode: "HTML" },
-    );
+    const userId = ctx.from!.id;
+    updateUser(userId, { authState: "awaiting_utr", pendingPlan: planKey });
+
+    const caption =
+      `💳 <b>Payment — ${plan.label} (${plan.price})</b>\n\n` +
+      `Scan the QR code or pay directly to:\n` +
+      `🏦 <b>UPI ID:</b> <code>${UPI_ID}</code>\n` +
+      `💰 <b>Amount:</b> <code>${plan.price}</code>\n\n` +
+      `After payment, send your <b>Transaction ID / UTR number</b> here.\n\n` +
+      `⚠️ UTR is a 12-digit number shown in your payment app after a successful transfer.`;
+
+    try {
+      const photoSource = cachedQrFileId
+        ? cachedQrFileId
+        : { source: fs.createReadStream(QR_IMAGE) };
+
+      const sent = await ctx.replyWithPhoto(photoSource, {
+        caption,
+        parse_mode: "HTML",
+      });
+
+      if (!cachedQrFileId && sent.photo?.length) {
+        cachedQrFileId = sent.photo[sent.photo.length - 1]!.file_id;
+        logger.info("QR image file_id cached");
+      }
+    } catch {
+      await ctx.reply(caption, { parse_mode: "HTML" });
+    }
   });
 }
+
+bot.action(/^pay_ok_\d+$/, async (ctx) => {
+  await ctx.answerCbQuery("✅ Payment approved!");
+  const targetUserId = parseInt(String(ctx.callbackQuery!.data).replace("pay_ok_", ""));
+  const user = getUser(targetUserId);
+  const plan = user.pendingPlan ? PLANS[user.pendingPlan] : null;
+
+  if (!plan) return;
+
+  const expiryMs = Date.now() + plan.days * 24 * 60 * 60 * 1000;
+  const expiryDate = new Date(expiryMs).toLocaleDateString("en-IN", {
+    day: "numeric", month: "long", year: "numeric",
+  });
+
+  updateUser(targetUserId, {
+    premiumExpiry: expiryMs,
+    pendingPlan: undefined,
+    pendingUtr: undefined,
+    authState: "authenticated",
+  });
+
+  await ctx.telegram.sendMessage(
+    targetUserId,
+    `✅ <b>Payment Verified!</b>\n\n🎉 Your <b>${plan.label}</b> Premium plan is now active!\n\n📅 Expires: <b>${expiryDate}</b>\n\nEnjoy unlimited campaigns and all premium features!`,
+    { parse_mode: "HTML" },
+  ).catch(() => {});
+
+  await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
+  await ctx.reply(`✅ Approved! Premium activated for user <code>${targetUserId}</code> (${plan.label}).`, { parse_mode: "HTML" });
+  logger.info({ targetUserId, plan: plan.label }, "Premium approved by admin");
+});
+
+bot.action(/^pay_no_\d+$/, async (ctx) => {
+  await ctx.answerCbQuery("❌ Payment rejected.");
+  const targetUserId = parseInt(String(ctx.callbackQuery!.data).replace("pay_no_", ""));
+  const user = getUser(targetUserId);
+  const utr = user.pendingUtr ?? "N/A";
+
+  updateUser(targetUserId, {
+    pendingPlan: undefined,
+    pendingUtr: undefined,
+    authState: "authenticated",
+  });
+
+  await ctx.telegram.sendMessage(
+    targetUserId,
+    `❌ <b>Payment Declined</b>\n\nWe could not verify your transaction (UTR: <code>${utr}</code>).\n\nPlease check the payment and try again, or contact support.`,
+    { parse_mode: "HTML" },
+  ).catch(() => {});
+
+  await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
+  await ctx.reply(`❌ Rejected UTR <code>${utr}</code> for user <code>${targetUserId}</code>.`, { parse_mode: "HTML" });
+  logger.info({ targetUserId, utr }, "Premium rejected by admin");
+});
 
 bot.action("start_campaign", async (ctx) => {
   await ctx.answerCbQuery();
@@ -547,6 +633,52 @@ bot.on(message("text"), async (ctx) => {
     case "awaiting_message": {
       updateUser(userId, { authState: "authenticated", dmMessage: text });
       await showMainMenu(ctx, userId, `✅ <b>Message saved!</b>\n\n<blockquote>${text}</blockquote>`);
+      break;
+    }
+
+    case "awaiting_utr": {
+      const utr = text.replace(/\s+/g, "");
+      if (!/^\d{9,25}$/.test(utr)) {
+        return ctx.reply(
+          "❌ Invalid UTR format.\n\nPlease enter the numeric Transaction ID / UTR shown in your payment app (9–25 digits).",
+          { parse_mode: "HTML" },
+        );
+      }
+
+      const plan = user.pendingPlan ? PLANS[user.pendingPlan] : null;
+      if (!plan) {
+        updateUser(userId, { authState: "authenticated" });
+        return ctx.reply("Something went wrong. Please tap ⭐ Premium again.");
+      }
+
+      updateUser(userId, { pendingUtr: utr, authState: "authenticated" });
+
+      await ctx.reply(
+        `⏳ <b>UTR received:</b> <code>${utr}</code>\n\nYour payment is being reviewed. You will be notified once verified.`,
+        { parse_mode: "HTML" },
+      );
+
+      const adminKeyboard = Markup.inlineKeyboard([
+        [
+          Markup.button.callback("✅ Approve", `pay_ok_${userId}`),
+          Markup.button.callback("❌ Reject", `pay_no_${userId}`),
+        ],
+      ]);
+
+      let userName = String(ctx.from.first_name ?? "");
+      if (ctx.from.last_name) userName += ` ${ctx.from.last_name}`;
+      if (ctx.from.username) userName += ` (@${ctx.from.username})`;
+
+      await ctx.telegram.sendMessage(
+        ADMIN_ID,
+        `💳 <b>New Payment Request</b>\n\n` +
+        `👤 <b>User:</b> ${userName}\n` +
+        `🆔 <b>User ID:</b> <code>${userId}</code>\n` +
+        `📦 <b>Plan:</b> ${plan.label} (${plan.price})\n` +
+        `🔢 <b>UTR:</b> <code>${utr}</code>`,
+        { ...adminKeyboard, parse_mode: "HTML" },
+      ).catch((err) => logger.error({ err }, "Failed to notify admin"));
+
       break;
     }
 
