@@ -76,6 +76,10 @@ export function updateUser(userId: number, patch: Partial<UserData>): void {
   scheduleSave();
 }
 
+export function getAllUsers(): Record<string, UserData> {
+  return store;
+}
+
 export function getSavedSessions(): Record<string, string> {
   const result: Record<string, string> = {};
   for (const [key, val] of Object.entries(store)) {

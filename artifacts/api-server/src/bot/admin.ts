@@ -1,6 +1,6 @@
 import { Telegraf, Markup } from "telegraf";
 import { logger } from "../lib/logger.js";
-import { getUser, updateUser, isPremiumActive } from "./session.js";
+import { getUser, updateUser, isPremiumActive, getAllUsers } from "./session.js";
 
 const ADMIN_BOT_TOKEN = process.env["ADMIN_BOT_TOKEN"];
 const ADMIN_ID = parseInt(process.env["ADMIN_ID"] ?? "0");
@@ -49,11 +49,11 @@ export async function launchAdminBot(): Promise<void> {
   bot.command("users", async (ctx) => {
     if (!isAdmin(ctx.from.id)) return ctx.reply("⛔ Unauthorized.");
 
-    const { store } = await import("./session.js") as any;
+    const store = getAllUsers();
     const allUsers: string[] = [];
 
-    for (const [id, data] of Object.entries(store as Record<string, any>)) {
-      const u = data as any;
+    for (const [id, data] of Object.entries(store)) {
+      const u = data;
       const premium = isPremiumActive(parseInt(id));
       const expiry = u.premiumExpiry
         ? new Date(u.premiumExpiry).toLocaleDateString("en-IN")
@@ -229,8 +229,10 @@ export async function launchAdminBot(): Promise<void> {
   process.once("SIGINT", () => bot.stop("SIGINT"));
   process.once("SIGTERM", () => bot.stop("SIGTERM"));
 
-  await launchAdminBotWithRetry(bot);
-  logger.info("Admin bot launched");
+  logger.info("Admin bot starting polling…");
+  launchAdminBotWithRetry(bot).catch((err) =>
+    logger.error({ err }, "Fatal: admin bot polling stopped"),
+  );
 }
 
 async function launchAdminBotWithRetry(bot: Telegraf): Promise<void> {
