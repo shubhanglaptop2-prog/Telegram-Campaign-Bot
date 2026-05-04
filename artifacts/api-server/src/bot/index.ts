@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import { Telegraf, Markup } from "telegraf";
 import { message } from "telegraf/filters";
 import { Api } from "telegram";
@@ -19,6 +21,9 @@ if (!BOT_TOKEN) throw new Error("BOT_TOKEN is required");
 export const bot = new Telegraf(BOT_TOKEN);
 
 const runningCampaigns = new Set<number>();
+
+const WELCOME_IMAGE = path.join(process.cwd(), "assets", "welcome.jpg");
+let cachedWelcomeFileId: string | null = null;
 
 const mainMenu = Markup.inlineKeyboard([
   [
@@ -42,7 +47,51 @@ function statusText(userId: number): string {
   return `${target}\n${msg}`;
 }
 
-async function showMainMenu(ctx: any, userId: number, heading = "✅ <b>Logged in successfully!</b>") {
+async function showWelcomeScreen(ctx: any, userId: number): Promise<void> {
+  const client = getClient(userId);
+  let userName = "Unknown";
+  let accountId = String(userId);
+
+  if (client) {
+    try {
+      const me = await client.getMe() as any;
+      const firstName = me?.firstName ?? me?.first_name ?? "";
+      const lastName = me?.lastName ?? me?.last_name ?? "";
+      userName = [firstName, lastName].filter(Boolean).join(" ") || me?.username || "Unknown";
+      accountId = String(me?.id ?? userId);
+    } catch {
+    }
+  }
+
+  const caption =
+    `🌙 <b>Midnight Auto DM &amp; Networking Hub</b>\n\n` +
+    `Welcome to the most powerful automated network engine on Telegram. Designed for seamless mass direct messaging, rapid pending request approvals, and highly efficient message forwarding.\n\n` +
+    `👤 <b>User Info:</b> ${userName}\n` +
+    `🆔 <b>Account ID:</b> <code>${accountId}</code>\n\n` +
+    `${statusText(userId)}`;
+
+  try {
+    const photoSource = cachedWelcomeFileId
+      ? cachedWelcomeFileId
+      : { source: fs.createReadStream(WELCOME_IMAGE) };
+
+    const sent = await ctx.replyWithPhoto(photoSource, {
+      caption,
+      parse_mode: "HTML",
+      ...mainMenu,
+    });
+
+    if (!cachedWelcomeFileId && sent.photo?.length) {
+      cachedWelcomeFileId = sent.photo[sent.photo.length - 1]!.file_id;
+      logger.info("Welcome image file_id cached");
+    }
+  } catch (err) {
+    logger.warn({ err }, "Could not send welcome photo, falling back to text");
+    await ctx.reply(caption, { ...mainMenu, parse_mode: "HTML" });
+  }
+}
+
+async function showMainMenu(ctx: any, userId: number, heading = "✅ <b>Done!</b>") {
   await ctx.reply(
     `${heading}\n\n${statusText(userId)}\n\nChoose an option:`,
     { ...mainMenu, parse_mode: "HTML" },
@@ -109,7 +158,7 @@ bot.command("start", async (ctx) => {
   if (user.authState === "authenticated" && user.sessionString) {
     const ok = await restoreSession(userId, user.sessionString);
     if (ok) {
-      return showMainMenu(ctx, userId, "👋 <b>Welcome back!</b>");
+      return showWelcomeScreen(ctx, userId);
     }
     updateUser(userId, { authState: "idle", sessionString: undefined });
   }
@@ -347,7 +396,7 @@ bot.on(message("text"), async (ctx) => {
         );
         const sessionString = String(client.session.save());
         updateUser(userId, { authState: "authenticated", sessionString });
-        await showMainMenu(ctx, userId);
+        await showWelcomeScreen(ctx, userId);
       } catch (err: any) {
         if (err?.errorMessage === "SESSION_PASSWORD_NEEDED") {
           updateUser(userId, { authState: "awaiting_2fa" });
@@ -384,7 +433,7 @@ bot.on(message("text"), async (ctx) => {
         await client.invoke(new Api.auth.CheckPassword({ password: srpCheck }));
         const sessionString = String(client.session.save());
         updateUser(userId, { authState: "authenticated", sessionString });
-        await showMainMenu(ctx, userId);
+        await showWelcomeScreen(ctx, userId);
       } catch (err: any) {
         logger.error({ err, userId }, "2FA error");
         if (err?.errorMessage === "PASSWORD_HASH_INVALID") {
