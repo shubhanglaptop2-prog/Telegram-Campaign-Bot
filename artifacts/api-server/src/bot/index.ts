@@ -227,14 +227,31 @@ bot.action("set_message", async (ctx) => {
 
 bot.action("premium", async (ctx) => {
   await ctx.answerCbQuery();
+  const userId = ctx.from!.id;
+  const user = getUser(userId);
   const premiumMenu = Markup.inlineKeyboard([
     [Markup.button.callback("1 Day — ₹15", "plan_1day")],
     [Markup.button.callback("3 Days — ₹45", "plan_3day")],
     [Markup.button.callback("7 Days — ₹80", "plan_7day")],
     [Markup.button.callback("1 Month — ₹150", "plan_1month")],
   ]);
+
+  let statusLine = "";
+  if (isPremiumActive(userId)) {
+    const expiry = new Date(user.premiumExpiry!);
+    const msLeft = user.premiumExpiry! - Date.now();
+    const daysLeft = Math.ceil(msLeft / (1000 * 60 * 60 * 24));
+    const expiryStr = expiry.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+    statusLine = `\n\n✅ <b>Your plan is active</b> — expires <b>${expiryStr}</b> (${daysLeft} day${daysLeft !== 1 ? "s" : ""} left)\n\nBuy another plan below to extend your access:`;
+  } else if (user.premiumExpiry) {
+    const expiryStr = new Date(user.premiumExpiry).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+    statusLine = `\n\n❌ <b>Your plan expired on ${expiryStr}.</b>\n\nRenew below to continue running campaigns:`;
+  } else {
+    statusLine = "\n\nUnlock unlimited campaigns and unlimited recipients.\n\nChoose a plan to get started:";
+  }
+
   await ctx.reply(
-    "⭐ <b>Premium Plans</b>\n\nUnlock unlimited campaigns, unlimited recipients, scheduling, and priority support.\n\nChoose a plan to get started:",
+    `⭐ <b>Premium Plans</b>${statusLine}`,
     { ...premiumMenu, parse_mode: "HTML" },
   );
 });
@@ -304,10 +321,17 @@ bot.action("start_campaign", async (ctx) => {
         Markup.button.callback("1 Month — ₹150","plan_1month"),
       ],
     ]);
-    return ctx.reply(
-      `⭐ <b>Free limit reached!</b>\n\nYou've already used your <b>1 free campaign</b> (100 members).\n\nUpgrade to Premium to run unlimited campaigns with no member cap. Choose a plan below:`,
-      { ...premiumPrompt, parse_mode: "HTML" },
-    );
+
+    const hadPremium = !!user.premiumExpiry;
+    const expiryStr = hadPremium
+      ? new Date(user.premiumExpiry!).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })
+      : null;
+
+    const msg = hadPremium
+      ? `⌛ <b>Premium Expired</b>\n\nYour plan expired on <b>${expiryStr}</b>.\n\nRenew a plan below to continue sending DMs with no member cap:`
+      : `⭐ <b>Free limit reached!</b>\n\nYou've already used your <b>1 free campaign</b> (100 members).\n\nUpgrade to Premium to run unlimited campaigns with no member cap. Choose a plan below:`;
+
+    return ctx.reply(msg, { ...premiumPrompt, parse_mode: "HTML" });
   }
 
   const client = await ensureConnected(userId);
