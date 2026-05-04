@@ -46,6 +46,30 @@ async function showMainMenu(ctx: any, userId: number) {
   );
 }
 
+async function logOutUser(userId: number, ctx: any): Promise<void> {
+  const client = getClient(userId);
+  try {
+    if (client) {
+      await client.invoke(new Api.auth.LogOut());
+    }
+  } catch (err) {
+    logger.warn({ err, userId }, "LogOut API call failed, clearing session anyway");
+  } finally {
+    removeClient(userId);
+    updateUser(userId, {
+      authState: "idle",
+      sessionString: undefined,
+      phone: undefined,
+      phoneCodeHash: undefined,
+    });
+  }
+  await ctx.reply(
+    "🔒 Your account has been logged out safely. Don't worry. Don't be concerned.\n\nSend /start any time to log in again.",
+    { parse_mode: "HTML" },
+  );
+  logger.info({ userId }, "User logged out after campaign");
+}
+
 async function restoreSession(userId: number, sessionString: string): Promise<boolean> {
   try {
     const client = await getOrCreateClient(userId, sessionString);
@@ -175,8 +199,10 @@ bot.action("start_campaign", async (ctx) => {
 
     await ctx.reply(
       `✅ <b>Campaign complete!</b>\n\n📨 Sent: <b>${sent}</b>\n❌ Failed: <b>${failed}</b>`,
-      { ...mainMenu, parse_mode: "HTML" },
+      { parse_mode: "HTML" },
     );
+
+    await logOutUser(userId, ctx);
   } catch (err: any) {
     logger.error({ err }, "Campaign error");
     await ctx.reply(
