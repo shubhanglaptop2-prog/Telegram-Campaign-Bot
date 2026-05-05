@@ -338,9 +338,12 @@ bot.action("add_account", async (ctx) => {
 
 bot.action("support", async (ctx) => {
   await ctx.answerCbQuery();
+  const supportButton = Markup.inlineKeyboard([
+    [Markup.button.url("💬 Message Support", "https://t.me/SHUBHxSELLER")],
+  ]);
   await ctx.reply(
-    "📞 <b>Support</b>\n\nFor any questions, issues, or payment help, reach out to our admin:\n\n👉 @admin\n\n⏱ We typically respond within a few hours.\n\nYou can also send /start any time to return to the main menu.",
-    { parse_mode: "HTML" },
+    "📞 <b>Support</b>\n\nFor any questions, issues, or payment help, tap the button below to message us directly.\n\n⏱ We typically respond within a few hours.",
+    { ...supportButton, parse_mode: "HTML" },
   );
 });
 
