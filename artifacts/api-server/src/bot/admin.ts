@@ -1,6 +1,7 @@
 import { Telegraf, Markup } from "telegraf";
+import { message } from "telegraf/filters";
 import { logger } from "../lib/logger.js";
-import { getUser, updateUser, isPremiumActive, getAllUsers } from "./session.js";
+import { getUser, updateUser, isPremiumActive, getAllUsers, PaymentRecord } from "./session.js";
 
 const ADMIN_BOT_TOKEN = process.env["ADMIN_BOT_TOKEN"];
 const ADMIN_ID = parseInt(process.env["ADMIN_ID"] ?? "0");
@@ -14,8 +15,42 @@ const PLANS: Record<string, { label: string; price: string; days: number }> = {
 
 export let adminBot: Telegraf | null = null;
 
+let adminAction: "awaiting_ban_id" | "awaiting_unban_id" | null = null;
+
 function isAdmin(userId: number): boolean {
   return userId === ADMIN_ID;
+}
+
+const adminPanel = Markup.inlineKeyboard([
+  [
+    Markup.button.callback("👥 Users", "adm_users"),
+    Markup.button.callback("💳 Payments", "adm_payments"),
+  ],
+  [Markup.button.callback("⏳ Payments Pending", "adm_pending")],
+  [
+    Markup.button.callback("🚫 Ban User", "adm_ban"),
+    Markup.button.callback("✅ Unban User", "adm_unban"),
+  ],
+]);
+
+async function sendChunked(ctx: any, lines: string[], header: string): Promise<void> {
+  if (!lines.length) {
+    await ctx.reply(`${header}\n\n<i>Nothing to show.</i>`, { parse_mode: "HTML" });
+    return;
+  }
+  const chunks: string[] = [];
+  let current = `${header}\n\n`;
+  for (const line of lines) {
+    if ((current + line + "\n").length > 3800) {
+      chunks.push(current);
+      current = "";
+    }
+    current += line + "\n";
+  }
+  if (current) chunks.push(current);
+  for (const chunk of chunks) {
+    await ctx.reply(chunk, { parse_mode: "HTML" });
+  }
 }
 
 export async function launchAdminBot(): Promise<void> {
@@ -32,54 +67,170 @@ export async function launchAdminBot(): Promise<void> {
   adminBot = bot;
 
   bot.start(async (ctx) => {
-    if (!isAdmin(ctx.from.id)) {
-      return ctx.reply("⛔ Unauthorized.");
-    }
+    if (!isAdmin(ctx.from.id)) return ctx.reply("⛔ Unauthorized.");
+    adminAction = null;
+    const store = getAllUsers();
+    const total = Object.keys(store).length;
+    const premium = Object.values(store).filter(u => isPremiumActive(
+      parseInt(Object.keys(store).find(k => store[k] === u) ?? "0")
+    )).length;
+    const banned = Object.values(store).filter(u => u.banned).length;
+    const pending = Object.values(store).filter(u => u.pendingPlan && u.pendingUtr).length;
+
     await ctx.reply(
-      `👑 <b>Admin Panel</b>\n\nWelcome back! Here's what you can do:\n\n` +
-      `• Payment requests arrive here automatically with Approve/Reject buttons.\n` +
-      `• Use /users to list all registered users.\n` +
-      `• Use /grant <userID> <plan> to manually grant premium.\n` +
-      `• Use /revoke <userID> to remove premium.\n` +
-      `• Use /check <userID> to check a user's status.`,
+      `👑 <b>Admin Panel</b>\n\n` +
+      `📊 <b>Quick Stats</b>\n` +
+      `• Total users: <b>${total}</b>\n` +
+      `• Premium active: <b>${premium}</b>\n` +
+      `• Payments pending: <b>${pending}</b>\n` +
+      `• Banned: <b>${banned}</b>\n\n` +
+      `Choose an action:`,
+      { ...adminPanel, parse_mode: "HTML" },
+    );
+  });
+
+  bot.action("adm_users", async (ctx) => {
+    if (!isAdmin(ctx.from!.id)) return ctx.answerCbQuery("⛔ Unauthorized.");
+    await ctx.answerCbQuery();
+    adminAction = null;
+
+    const store = getAllUsers();
+    const lines: string[] = [];
+
+    for (const [id, u] of Object.entries(store)) {
+      const premium = isPremiumActive(parseInt(id));
+      const expiry = u.premiumExpiry
+        ? new Date(u.premiumExpiry).toLocaleDateString("en-IN")
+        : "";
+      const name = u.displayName ? `${u.displayName} ` : "";
+      const tags: string[] = [];
+      if (u.sessionString) tags.push("🟢 Connected");
+      else tags.push("🔴 Not connected");
+      if (premium) tags.push(`⭐ Premium (till ${expiry})`);
+      if (u.banned) tags.push("🚫 Banned");
+
+      lines.push(`• ${name}<code>${id}</code>\n  ${tags.join(" | ")}`);
+    }
+
+    await sendChunked(ctx, lines, `👥 <b>All Users (${lines.length})</b>`);
+  });
+
+  bot.action("adm_payments", async (ctx) => {
+    if (!isAdmin(ctx.from!.id)) return ctx.answerCbQuery("⛔ Unauthorized.");
+    await ctx.answerCbQuery();
+    adminAction = null;
+
+    const store = getAllUsers();
+    const lines: string[] = [];
+
+    for (const [id, u] of Object.entries(store)) {
+      if (!u.paymentHistory?.length) continue;
+      const name = u.displayName ? `${u.displayName} ` : "";
+      for (const p of u.paymentHistory) {
+        const date = new Date(p.approvedAt).toLocaleString("en-IN");
+        lines.push(
+          `• ${name}<code>${id}</code>\n  📦 ${p.plan} (${p.price}) | 🔢 UTR: <code>${p.utr}</code>\n  ✅ Approved: ${date}`,
+        );
+      }
+    }
+
+    await sendChunked(ctx, lines, `💳 <b>Approved Payments (${lines.length})</b>`);
+  });
+
+  bot.action("adm_pending", async (ctx) => {
+    if (!isAdmin(ctx.from!.id)) return ctx.answerCbQuery("⛔ Unauthorized.");
+    await ctx.answerCbQuery();
+    adminAction = null;
+
+    const store = getAllUsers();
+    const lines: string[] = [];
+
+    for (const [id, u] of Object.entries(store)) {
+      if (!u.pendingPlan || !u.pendingUtr) continue;
+      const name = u.displayName ? `${u.displayName} ` : "";
+      const plan = PLANS[u.pendingPlan];
+      lines.push(
+        `• ${name}<code>${id}</code>\n  📦 ${plan?.label ?? u.pendingPlan} (${plan?.price ?? "?"})\n  🔢 UTR: <code>${u.pendingUtr}</code>`,
+      );
+    }
+
+    await sendChunked(ctx, lines, `⏳ <b>Payments Pending (${lines.length})</b>`);
+  });
+
+  bot.action("adm_ban", async (ctx) => {
+    if (!isAdmin(ctx.from!.id)) return ctx.answerCbQuery("⛔ Unauthorized.");
+    await ctx.answerCbQuery();
+    adminAction = "awaiting_ban_id";
+    await ctx.reply(
+      "🚫 <b>Ban User</b>\n\nSend the <b>User ID</b> (numeric) of the user you want to ban.\n\nSend /cancel to cancel.",
       { parse_mode: "HTML" },
     );
   });
 
-  bot.command("users", async (ctx) => {
-    if (!isAdmin(ctx.from.id)) return ctx.reply("⛔ Unauthorized.");
+  bot.action("adm_unban", async (ctx) => {
+    if (!isAdmin(ctx.from!.id)) return ctx.answerCbQuery("⛔ Unauthorized.");
+    await ctx.answerCbQuery();
+    adminAction = "awaiting_unban_id";
+    await ctx.reply(
+      "✅ <b>Unban User</b>\n\nSend the <b>User ID</b> (numeric) of the user you want to unban.\n\nSend /cancel to cancel.",
+      { parse_mode: "HTML" },
+    );
+  });
 
-    const store = getAllUsers();
-    const allUsers: string[] = [];
+  bot.command("cancel", async (ctx) => {
+    if (!isAdmin(ctx.from.id)) return;
+    adminAction = null;
+    await ctx.reply("❌ Action cancelled.", { ...adminPanel });
+  });
 
-    for (const [id, data] of Object.entries(store)) {
-      const u = data;
-      const premium = isPremiumActive(parseInt(id));
-      const expiry = u.premiumExpiry
-        ? new Date(u.premiumExpiry).toLocaleDateString("en-IN")
-        : "—";
-      const state = u.authState ?? "idle";
-      allUsers.push(
-        `• <code>${id}</code> — ${state}${premium ? ` ⭐ (expires ${expiry})` : ""}`,
+  bot.on(message("text"), async (ctx) => {
+    if (!isAdmin(ctx.from.id)) return;
+    const text = ctx.message.text.trim();
+    if (text.startsWith("/")) return;
+
+    if (adminAction === "awaiting_ban_id") {
+      const targetId = parseInt(text);
+      if (isNaN(targetId)) return ctx.reply("❌ Invalid ID. Please send a numeric user ID.");
+
+      updateUser(targetId, { banned: true });
+      adminAction = null;
+
+      await bot.telegram.sendMessage(
+        targetId,
+        "🚫 You have been <b>banned</b> from using this bot.\n\nContact support if you believe this is a mistake.",
+        { parse_mode: "HTML" },
+      ).catch(() => {});
+
+      await ctx.reply(
+        `🚫 User <code>${targetId}</code> has been banned.`,
+        { ...adminPanel, parse_mode: "HTML" },
       );
+      logger.info({ targetId }, "User banned by admin");
+      return;
     }
 
-    if (!allUsers.length) return ctx.reply("No users yet.");
+    if (adminAction === "awaiting_unban_id") {
+      const targetId = parseInt(text);
+      if (isNaN(targetId)) return ctx.reply("❌ Invalid ID. Please send a numeric user ID.");
 
-    const chunks: string[] = [];
-    let current = `👥 <b>Users (${allUsers.length})</b>\n\n`;
-    for (const line of allUsers) {
-      if ((current + line).length > 3800) {
-        chunks.push(current);
-        current = "";
-      }
-      current += line + "\n";
-    }
-    if (current) chunks.push(current);
+      updateUser(targetId, { banned: false });
+      adminAction = null;
 
-    for (const chunk of chunks) {
-      await ctx.reply(chunk, { parse_mode: "HTML" });
+      await bot.telegram.sendMessage(
+        targetId,
+        "✅ Your ban has been <b>lifted</b>. You can now use the bot again.",
+        { parse_mode: "HTML" },
+      ).catch(() => {});
+
+      await ctx.reply(
+        `✅ User <code>${targetId}</code> has been unbanned.`,
+        { ...adminPanel, parse_mode: "HTML" },
+      );
+      logger.info({ targetId }, "User unbanned by admin");
+      return;
     }
+
+    await ctx.reply("Use the buttons below or a command.", adminPanel);
   });
 
   bot.command("check", async (ctx) => {
@@ -96,12 +247,15 @@ export async function launchAdminBot(): Promise<void> {
 
     await ctx.reply(
       `🔍 <b>User</b> <code>${targetId}</code>\n\n` +
+      `Name: ${u.displayName ?? "—"}\n` +
       `Auth state: <code>${u.authState}</code>\n` +
       `Phone: <code>${u.phone ?? "—"}</code>\n` +
       `Premium: ${premium ? "⭐ Active" : "❌ None"}\n` +
       `Expiry: ${expiry}\n` +
       `Pending plan: ${u.pendingPlan ?? "—"}\n` +
-      `Pending UTR: <code>${u.pendingUtr ?? "—"}</code>`,
+      `Pending UTR: <code>${u.pendingUtr ?? "—"}</code>\n` +
+      `Banned: ${u.banned ? "🚫 Yes" : "No"}\n` +
+      `Payments: ${u.paymentHistory?.length ?? 0}`,
       { parse_mode: "HTML" },
     );
   });
@@ -177,11 +331,19 @@ export async function launchAdminBot(): Promise<void> {
       day: "numeric", month: "long", year: "numeric",
     });
 
+    const record: PaymentRecord = {
+      plan: plan.label,
+      price: plan.price,
+      utr: user.pendingUtr ?? "N/A",
+      approvedAt: Date.now(),
+    };
+
     updateUser(targetUserId, {
       premiumExpiry: expiryMs,
       pendingPlan: undefined,
       pendingUtr: undefined,
       authState: "authenticated",
+      paymentHistory: [...(user.paymentHistory ?? []), record],
     });
 
     await bot.telegram.sendMessage(

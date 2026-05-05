@@ -14,6 +14,13 @@ export type AuthState =
   | "awaiting_message"
   | "awaiting_utr";
 
+export interface PaymentRecord {
+  plan: string;
+  price: string;
+  utr: string;
+  approvedAt: number;
+}
+
 export interface UserData {
   authState: AuthState;
   phone?: string;
@@ -25,6 +32,9 @@ export interface UserData {
   pendingUtr?: string;
   premiumExpiry?: number;
   freeCampaignUsed?: boolean;
+  banned?: boolean;
+  displayName?: string;
+  paymentHistory?: PaymentRecord[];
 }
 
 let store: Record<string, UserData> = {};

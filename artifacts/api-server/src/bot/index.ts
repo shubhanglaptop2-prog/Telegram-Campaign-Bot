@@ -82,6 +82,7 @@ async function showWelcomeScreen(ctx: any, userId: number): Promise<void> {
       const lastName = me?.lastName ?? me?.last_name ?? "";
       userName = [firstName, lastName].filter(Boolean).join(" ") || me?.username || "";
       accountId = String(me?.id ?? userId);
+      if (userName) updateUser(userId, { displayName: userName });
     } catch {
     }
   }
@@ -181,6 +182,20 @@ function isPhoneValid(phone: string): boolean {
 bot.catch((err: any, ctx: any) => {
   logger.error({ err, userId: ctx?.from?.id }, "Unhandled bot error");
   ctx?.reply?.("⚠️ An unexpected error occurred. Please try again or send /start.").catch(() => {});
+});
+
+bot.use(async (ctx, next) => {
+  const userId = ctx.from?.id;
+  if (userId) {
+    const u = getUser(userId);
+    if (u.banned) {
+      await (ctx as any).reply?.(
+        "🚫 You have been banned from using this bot.\n\nContact support if you believe this is a mistake.",
+      ).catch(() => {});
+      return;
+    }
+  }
+  return next();
 });
 
 bot.command("start", async (ctx) => {
