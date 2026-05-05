@@ -1,0 +1,15 @@
+{
+  "5260253836": {
+    "authState": "idle",
+    "targetChannel": "@DARK_METHO",
+    "dmMessage": "HI BHAI",
+    "freeCampaignUsed": true
+  },
+  "7729362133": {
+    "authState": "authenticated",
+    "phone": "+918448058692",
+    "phoneCodeHash": "b5ef630b0299fb9eb5",
+    "sessionString": "1BQANOTEuMTA4LjU2LjE3MQG7grDuDHBiHJ0Z8g/slwfgHYsx23aIuC98gqQRe3CUpIqcSGOqskYnbrkpANtXsretozHfScHir9GHHuj293BwMWKfyCriANQLPDyZAp/s9OTBH9QB0P8ZyL4RnXsUBNXPz/9suJEQzX4gsZ4sa3S+3bv9oVx5SNWuAcQZ4gmeWDap1bm6cw/nBnIxS+LHPM1+FveLoB3Y1xHFnEn47WU0UKbMXSzoYcLorUziiLmwKBQSsZFJ14ePQax++tIRBlJ2WiRWO+IVzxle38erxAg0n7L/KanPI0THLLzYj/RZzlctnOAYr7tWFcYaxMTJfNVmOeX0tAaQ6o51zHP47sfQKA==",
+    "dmMessage": "HELLO BHAI"
+  }
+}

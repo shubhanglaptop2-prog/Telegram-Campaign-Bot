@@ -137,9 +137,15 @@ async function logOutUser(userId: number, ctx: any): Promise<void> {
 }
 
 async function restoreSession(userId: number, sessionString: string): Promise<boolean> {
+  const TIMEOUT_MS = 10_000;
   try {
     const client = await getOrCreateClient(userId, sessionString);
-    await client.getMe();
+    await Promise.race([
+      client.getMe(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("restoreSession timeout")), TIMEOUT_MS),
+      ),
+    ]);
     logger.info({ userId }, "Session restored");
     return true;
   } catch (err) {
@@ -167,21 +173,42 @@ bot.catch((err: any, ctx: any) => {
 
 bot.command("start", async (ctx) => {
   const userId = ctx.from.id;
-  const user = getUser(userId);
 
-  if (user.authState === "authenticated" && user.sessionString) {
-    const ok = await restoreSession(userId, user.sessionString);
-    if (ok) {
-      return showWelcomeScreen(ctx, userId);
+  try {
+    const user = getUser(userId);
+
+    // If already authenticated with a live session → show main menu immediately
+    if (user.sessionString) {
+      const ok = await restoreSession(userId, user.sessionString);
+      if (ok) {
+        updateUser(userId, { authState: "authenticated" });
+        return showWelcomeScreen(ctx, userId);
+      }
+      // Session invalid — fall through to fresh login
+      updateUser(userId, {
+        authState: "idle",
+        sessionString: undefined,
+        phone: undefined,
+        phoneCodeHash: undefined,
+      });
+      removeClient(userId);
     }
-    updateUser(userId, { authState: "idle", sessionString: undefined });
-  }
 
-  updateUser(userId, { authState: "awaiting_phone" });
-  await ctx.reply(
-    "👋 <b>Welcome!</b>\n\nPlease enter your <b>phone number</b> with country code to log in.\n\nExample: <code>+12025551234</code>",
-    { parse_mode: "HTML" },
-  );
+    // Any other state (idle, awaiting_phone, awaiting_code, awaiting_2fa,
+    // awaiting_target, awaiting_message, awaiting_utr) → reset and ask for phone
+    updateUser(userId, { authState: "awaiting_phone" });
+    await ctx.reply(
+      "👋 <b>Welcome!</b>\n\nPlease enter your <b>phone number</b> with country code to log in.\n\nExample: <code>+12025551234</code>",
+      { parse_mode: "HTML" },
+    );
+  } catch (err) {
+    logger.error({ err, userId }, "/start handler error");
+    updateUser(userId, { authState: "awaiting_phone" });
+    await ctx.reply(
+      "👋 <b>Welcome!</b>\n\nPlease enter your <b>phone number</b> with country code to log in.\n\nExample: <code>+12025551234</code>",
+      { parse_mode: "HTML" },
+    ).catch(() => {});
+  }
 });
 
 bot.command("cancel", async (ctx) => {
