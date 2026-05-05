@@ -238,7 +238,7 @@ export async function launchAdminBot(): Promise<void> {
 async function launchAdminBotWithRetry(bot: Telegraf): Promise<void> {
   for (;;) {
     try {
-      await bot.launch({ dropPendingUpdates: true });
+      await bot.launch({ dropPendingUpdates: false });
       break;
     } catch (err: any) {
       if (err?.message?.includes("terminated by other getUpdates request")) {

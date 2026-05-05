@@ -479,6 +479,8 @@ bot.action("start_campaign", async (ctx) => {
 
 bot.on(message("text"), async (ctx) => {
   const userId = ctx.from.id;
+
+  try {
   const user = getUser(userId);
   const text = ctx.message.text.trim();
 
@@ -721,12 +723,16 @@ bot.on(message("text"), async (ctx) => {
       break;
     }
   }
+  } catch (err) {
+    logger.error({ err, userId }, "Text handler error");
+    await ctx.reply("⚠️ Something went wrong. Please send /start to try again.").catch(() => {});
+  }
 });
 
 async function launchWithRetry(): Promise<void> {
   while (true) {
     try {
-      await bot.launch({ dropPendingUpdates: true });
+      await bot.launch({ dropPendingUpdates: false });
       break;
     } catch (err: any) {
       if (err?.message?.includes("terminated by other getUpdates request")) {
