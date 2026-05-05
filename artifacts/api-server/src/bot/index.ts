@@ -48,6 +48,10 @@ const mainMenu = Markup.inlineKeyboard([
     Markup.button.callback("⭐ Premium", "premium"),
     Markup.button.callback("🚀 Start Campaign", "start_campaign"),
   ],
+  [
+    Markup.button.callback("➕ Add Account", "add_account"),
+    Markup.button.callback("📞 Support", "support"),
+  ],
 ]);
 
 function statusText(userId: number): string {
@@ -62,27 +66,35 @@ function statusText(userId: number): string {
 }
 
 async function showWelcomeScreen(ctx: any, userId: number): Promise<void> {
+  const user = getUser(userId);
   const client = getClient(userId);
-  let userName = "Unknown";
-  let accountId = String(userId);
+  const isConnected = !!user.sessionString;
+  let userName = "";
+  let accountId = "";
 
-  if (client) {
+  if (client && isConnected) {
     try {
-      const me = await client.getMe() as any;
+      const me = await Promise.race([
+        client.getMe() as Promise<any>,
+        new Promise<null>((_, r) => setTimeout(() => r(new Error("timeout")), 8000)),
+      ]) as any;
       const firstName = me?.firstName ?? me?.first_name ?? "";
       const lastName = me?.lastName ?? me?.last_name ?? "";
-      userName = [firstName, lastName].filter(Boolean).join(" ") || me?.username || "Unknown";
+      userName = [firstName, lastName].filter(Boolean).join(" ") || me?.username || "";
       accountId = String(me?.id ?? userId);
     } catch {
     }
   }
 
+  const accountLine = isConnected
+    ? `👤 <b>Account:</b> ${userName || "Connected"}\n🆔 <b>ID:</b> <code>${accountId || userId}</code>`
+    : `👤 <b>Account:</b> ❌ Not connected\n\n<i>Tap ➕ Add Account to connect your Telegram account and start sending DMs.</i>`;
+
   const caption =
     `🌙 <b>Midnight Auto DM &amp; Networking Hub</b>\n\n` +
     `Welcome to the most powerful automated network engine on Telegram. Designed for seamless mass direct messaging, rapid pending request approvals, and highly efficient message forwarding.\n\n` +
-    `👤 <b>User Info:</b> ${userName}\n` +
-    `🆔 <b>Account ID:</b> <code>${accountId}</code>\n\n` +
-    `${statusText(userId)}`;
+    accountLine +
+    (isConnected ? `\n\n${statusText(userId)}` : "");
 
   try {
     const photoSource = cachedWelcomeFileId
@@ -177,37 +189,34 @@ bot.command("start", async (ctx) => {
   try {
     const user = getUser(userId);
 
-    // If already authenticated with a live session → show main menu immediately
+    // Restore session if one exists (silently — don't ask for phone)
     if (user.sessionString) {
       const ok = await restoreSession(userId, user.sessionString);
       if (ok) {
         updateUser(userId, { authState: "authenticated" });
-        return showWelcomeScreen(ctx, userId);
+      } else {
+        updateUser(userId, {
+          authState: "idle",
+          sessionString: undefined,
+          phone: undefined,
+          phoneCodeHash: undefined,
+        });
+        removeClient(userId);
       }
-      // Session invalid — fall through to fresh login
-      updateUser(userId, {
-        authState: "idle",
-        sessionString: undefined,
-        phone: undefined,
-        phoneCodeHash: undefined,
-      });
-      removeClient(userId);
+    } else {
+      // Cancel any mid-flow state so the welcome screen shows cleanly
+      const state = getUser(userId).authState;
+      if (!["authenticated", "idle"].includes(state)) {
+        updateUser(userId, { authState: "idle" });
+      }
     }
 
-    // Any other state (idle, awaiting_phone, awaiting_code, awaiting_2fa,
-    // awaiting_target, awaiting_message, awaiting_utr) → reset and ask for phone
-    updateUser(userId, { authState: "awaiting_phone" });
-    await ctx.reply(
-      "👋 <b>Welcome!</b>\n\nPlease enter your <b>phone number</b> with country code to log in.\n\nExample: <code>+12025551234</code>",
-      { parse_mode: "HTML" },
-    );
+    await showWelcomeScreen(ctx, userId);
   } catch (err) {
     logger.error({ err, userId }, "/start handler error");
-    updateUser(userId, { authState: "awaiting_phone" });
-    await ctx.reply(
-      "👋 <b>Welcome!</b>\n\nPlease enter your <b>phone number</b> with country code to log in.\n\nExample: <code>+12025551234</code>",
-      { parse_mode: "HTML" },
-    ).catch(() => {});
+    await showWelcomeScreen(ctx, userId).catch(() => {
+      ctx.reply("👋 Welcome! Use the buttons below to get started.", mainMenu).catch(() => {});
+    });
   }
 });
 
@@ -230,7 +239,7 @@ bot.action("set_target", async (ctx) => {
   await ctx.answerCbQuery();
   const userId = ctx.from!.id;
   if (getUser(userId).authState !== "authenticated") {
-    return ctx.reply("Please log in first by sending /start.");
+    return ctx.reply("⚠️ Please connect your account first by tapping ➕ Add Account.");
   }
   updateUser(userId, { authState: "awaiting_target" });
   await ctx.reply(
@@ -243,7 +252,7 @@ bot.action("set_message", async (ctx) => {
   await ctx.answerCbQuery();
   const userId = ctx.from!.id;
   if (getUser(userId).authState !== "authenticated") {
-    return ctx.reply("Please log in first by sending /start.");
+    return ctx.reply("⚠️ Please connect your account first by tapping ➕ Add Account.");
   }
   updateUser(userId, { authState: "awaiting_message" });
   await ctx.reply(
@@ -317,13 +326,31 @@ for (const [planKey, plan] of Object.entries(PLANS)) {
   });
 }
 
+bot.action("add_account", async (ctx) => {
+  await ctx.answerCbQuery();
+  const userId = ctx.from!.id;
+  updateUser(userId, { authState: "awaiting_phone" });
+  await ctx.reply(
+    "➕ <b>Add Account</b>\n\nPlease enter your <b>phone number</b> with country code.\n\nExample: <code>+12025551234</code>\n\nSend /cancel to go back.",
+    { parse_mode: "HTML" },
+  );
+});
+
+bot.action("support", async (ctx) => {
+  await ctx.answerCbQuery();
+  await ctx.reply(
+    "📞 <b>Support</b>\n\nFor any questions, issues, or payment help, reach out to our admin:\n\n👉 @admin\n\n⏱ We typically respond within a few hours.\n\nYou can also send /start any time to return to the main menu.",
+    { parse_mode: "HTML" },
+  );
+});
+
 bot.action("start_campaign", async (ctx) => {
   await ctx.answerCbQuery();
   const userId = ctx.from!.id;
   const user = getUser(userId);
 
   if (user.authState !== "authenticated") {
-    return ctx.reply("Please log in first by sending /start.");
+    return ctx.reply("⚠️ Please connect your account first by tapping ➕ Add Account.");
   }
   if (!user.targetChannel) {
     return ctx.reply("⚠️ Set a target channel first using 🎯 Set Target.");
@@ -538,6 +565,10 @@ bot.on(message("text"), async (ctx) => {
         );
         const sessionString = String(client.session.save());
         updateUser(userId, { authState: "authenticated", sessionString });
+        await ctx.reply(
+          "✅ <b>Your account has been connected, now proceed.</b>",
+          { parse_mode: "HTML" },
+        );
         await showWelcomeScreen(ctx, userId);
       } catch (err: any) {
         if (err?.errorMessage === "SESSION_PASSWORD_NEEDED") {
@@ -575,6 +606,10 @@ bot.on(message("text"), async (ctx) => {
         await client.invoke(new Api.auth.CheckPassword({ password: srpCheck }));
         const sessionString = String(client.session.save());
         updateUser(userId, { authState: "authenticated", sessionString });
+        await ctx.reply(
+          "✅ <b>Your account has been connected, now proceed.</b>",
+          { parse_mode: "HTML" },
+        );
         await showWelcomeScreen(ctx, userId);
       } catch (err: any) {
         logger.error({ err, userId }, "2FA error");
